@@ -1,9 +1,13 @@
 using System;
 using System.Collections.ObjectModel;
-using System.Windows;
-using System.Windows.Media;
-using WinForms = System.Windows.Forms;
 using System.Drawing;
+using System.Drawing.Printing;
+using System.Reflection.Metadata;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using WinForms = System.Windows.Forms;
 
 namespace MyJarvis
 {
@@ -110,5 +114,23 @@ namespace MyJarvis
         }
 
         private void ClearLogButton_Click(object sender, RoutedEventArgs e) => _logLines.Clear();
+      
+        public Action<string>? OnTextSubmitted;
+
+        private void SubmitInput()
+        {
+            string text = InputBox.Text.Trim();
+            if (text.Length == 0) return;
+            InputBox.Clear();
+            AppendLog($"[Вы]: {text}");
+            OnTextSubmitted?.Invoke(text);
+        }
+
+        private void SendButton_Click(object sender, RoutedEventArgs e) => SubmitInput();
+
+        private void InputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter) SubmitInput();
+        }
     }
 }

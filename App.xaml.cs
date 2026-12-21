@@ -181,7 +181,31 @@ namespace MyJarvis
             });
 
             var provider = services.BuildServiceProvider();
+            _window!.OnTextSubmitted = typed =>
+            {
+                string text = typed.ToLower(); // Vosk отдаёт нижний регистр, ключевые слова тоже в нижнем
+                careReminder.NotifyActivity();
 
+                if (confirmationManager.IsWaiting)
+                {
+                    confirmationManager.HandleVoiceResponse(text, speech);
+                    return;
+                }
+
+                conversation.SetProcessing();
+                _window.SetStatus("Думаю...", "#FFEE58");
+
+                _ = Task.Run(async () =>
+                {
+                    try { await requestRouter.HandleAsync(text); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[КРИТИЧЕСКАЯ ОШИБКА] {ex.Message}");
+                        speech.Say(new[] { "Сэр, произошла ошибка при выполнении команды." });
+                    }
+                    finally { conversation.OnCommandHandled(); }
+                });
+            };
             // 5. Распознавание речи.
             SpeechRecognizerService recognizer;
             try
