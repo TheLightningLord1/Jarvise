@@ -59,7 +59,12 @@ namespace MyJarvis.Core
 
                 if (decision == SecurityDecision.RequireConfirmation)
                 {
-                    string question = $"Сэр, подтвердите действие: {tool.Description}";
+                    // Сначала показываем в окне, что именно изменится, потом спрашиваем.
+                    string preview = tool.Preview(action.Arguments);
+                    if (!string.IsNullOrWhiteSpace(preview))
+                        Console.WriteLine("[Предпросмотр]\n" + preview);
+
+                    string question = $"Сэр, подтвердите действие: {tool.DescribeCall(action.Arguments)}";
                     bool confirmed = await _confirmation.RequestConfirmationAsync(question, _speech);
 
                     if (!confirmed)

@@ -14,7 +14,7 @@ namespace djarvis.AI
     public class OpenAiLiteRouter : IAiProvider
     {
         private DateTime _lastRequestAt = DateTime.MinValue;
-        private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(9);
+        private static readonly TimeSpan MinInterval = TimeSpan.FromSeconds(3);
         private readonly HttpClient _http;
         private readonly string _model;
         private readonly string _endpoint;
@@ -116,20 +116,63 @@ namespace djarvis.AI
         {
             string json = CleanJson(rawText);
 
-            try
+            // Две попытки: как есть, затем с починкой «сырых» переносов строк внутри строк JSON.
+            // Бесплатные модели часто пишут многострочный код прямо в JSON, не экранируя переносы.
+            foreach (string candidate in new[] { json, EscapeControlCharsInStrings(json) })
             {
-                var plan = JsonSerializer.Deserialize<AiPlan>(json);
-                if (plan != null && (plan.Type == "message" || plan.Type == "plan"))
-                    return plan;
+                try
+                {
+                    var plan = JsonSerializer.Deserialize<AiPlan>(candidate);
+                    if (plan != null && (plan.Type == "message" || plan.Type == "plan"))
+                        return plan;
+                }
+                catch (JsonException)
+                {
+                    // попробуем следующий вариант
+                }
             }
-            catch (JsonException)
-            {
-                // модель ответила не JSON-ом, разберём ниже
-            }
+
+            string trimmed = rawText.Trim();
+
+            // Похоже на сломанный JSON — не читаем вслух фигурные скобки, а показываем сырой текст в окне.
+            if (trimmed.StartsWith("{"))
+                return new AiPlan
+                {
+                    Type = "message",
+                    Message = "Сэр, ответ пришёл в неправильном формате. Попробуйте повторить запрос.",
+                    Display = trimmed
+                };
 
             // Если модель написала обычный текст вместо JSON, просто озвучиваем его как сообщение.
             // Так Джарвис не замолчит, даже если бесплатная модель плохо держит формат.
-            return MessagePlan(rawText.Trim());
+            return MessagePlan(trimmed);
+        }
+
+        /// <summary>Заменяет настоящие переносы строк и табуляции внутри JSON-строк на \n, \r, \t.</summary>
+        private static string EscapeControlCharsInStrings(string s)
+        {
+            var sb = new StringBuilder(s.Length + 32);
+            bool inString = false, escaped = false;
+
+            foreach (char c in s)
+            {
+                if (inString)
+                {
+                    if (escaped) { sb.Append(c); escaped = false; continue; }
+                    if (c == '\\') { sb.Append(c); escaped = true; continue; }
+                    if (c == '"') { sb.Append(c); inString = false; continue; }
+                    if (c == '\n') { sb.Append("\\n"); continue; }
+                    if (c == '\r') { sb.Append("\\r"); continue; }
+                    if (c == '\t') { sb.Append("\\t"); continue; }
+                    sb.Append(c);
+                }
+                else
+                {
+                    if (c == '"') inString = true;
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
         }
     }
 }
