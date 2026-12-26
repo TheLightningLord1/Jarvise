@@ -94,6 +94,18 @@ namespace MyJarvis
             // 3. Секреты — только из переменных окружения.
             string? apiKey = Environment.GetEnvironmentVariable("JARVIS_AI_API_KEY");
 
+            if (string.IsNullOrWhiteSpace(settings.LiteRouterApiKey) && !string.IsNullOrWhiteSpace(apiKey))
+                settings.LiteRouterApiKey = apiKey;
+
+            // Папка с исходниками Джарвиса для режима наставника. Если не задана — папка выше ModelPath.
+            string projectRoot = settings.ProjectPath;
+            if (string.IsNullOrWhiteSpace(projectRoot) && !string.IsNullOrWhiteSpace(settings.ModelPath))
+                projectRoot = Path.GetDirectoryName(settings.ModelPath.TrimEnd('\\', '/')) ?? "";
+            var projectGuard = new ProjectGuard(projectRoot);
+            Console.WriteLine(projectGuard.IsConfigured
+                ? $"[Проект] Режим наставника работает с папкой: {projectGuard.Root}"
+                : "[Проект] Папка проекта не найдена — укажите ProjectPath в appsettings.json.");
+
             // 4. DI-контейнер — без изменений по сравнению со старым Program.cs.
             var services = new ServiceCollection();
 
@@ -141,6 +153,10 @@ namespace MyJarvis
                 registry.Register(new GetActiveWindowTool(sp.GetRequiredService<WindowController>()));
                 registry.Register(new OpenFileTool());
                 registry.Register(new OpenFolderTool());
+                registry.Register(new ListProjectFilesTool(projectGuard));
+                registry.Register(new ReadProjectFileTool(projectGuard));
+                registry.Register(new EditProjectFileTool(projectGuard));
+                registry.Register(new CreateProjectFileTool(projectGuard));
                 return registry;
             });
 
@@ -181,9 +197,10 @@ namespace MyJarvis
             });
 
             var provider = services.BuildServiceProvider();
+            // Текстовый ввод из окна: тот же pipeline, что и у голоса, только без слова «Джарвис».
             _window!.OnTextSubmitted = typed =>
             {
-                string text = typed.ToLower(); // Vosk отдаёт нижний регистр, ключевые слова тоже в нижнем
+                string text = typed.ToLowerInvariant();
                 careReminder.NotifyActivity();
 
                 if (confirmationManager.IsWaiting)
@@ -241,6 +258,32 @@ namespace MyJarvis
             var requestRouter = provider.GetRequiredService<RequestRouter>();
             var careReminder = provider.GetRequiredService<CareReminderService>();
             _careReminder = careReminder;
+            // Текстовый ввод из окна: тот же pipeline, что и у голоса, только без слова «Джарвис».
+            _window!.OnTextSubmitted = typed =>
+            {
+                string text = typed.ToLowerInvariant();
+                careReminder.NotifyActivity();
+
+                if (confirmationManager.IsWaiting)
+                {
+                    confirmationManager.HandleVoiceResponse(text, speech);
+                    return;
+                }
+
+                conversation.SetProcessing();
+                _window.SetStatus("Думаю...", "#FFEE58");
+
+                _ = Task.Run(async () =>
+                {
+                    try { await requestRouter.HandleAsync(text); }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[КРИТИЧЕСКАЯ ОШИБКА] {ex.Message}");
+                        speech.Say(new[] { "Сэр, произошла ошибка при выполнении команды." });
+                    }
+                    finally { conversation.OnCommandHandled(); }
+                });
+            };
 
             Console.WriteLine(cloudEnabled
     ? $"[AI] Облачный интеллект включён (LiteRouter, модель: {settings.CloudModel})."
